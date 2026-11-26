@@ -1,0 +1,13 @@
+{
+  "name": "rolecraft-ats",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Grounded job-matching and ATS-aligned resume-tailoring monorepo (Next.js App Router + NestJS + Shared ATS Engine).",
+  "scripts": {
+    "build:shared": "pnpm --filter @rolecraft/shared build",
+    "build": "pnpm build:shared && pnpm --filter @rolecraft/api build && pnpm --filter @rolecraft/web build",
+    "typecheck": "pnpm build:shared && pnpm --filter @rolecraft/api typecheck && pnpm --filter @rolecraft/web typecheck",
+    "dev:api": "pnpm --filter @rolecraft/api dev",
+    "dev:web": "pnpm --filter @rolecraft/web dev"
+  }
+}
