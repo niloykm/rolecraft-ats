@@ -1,0 +1,17 @@
+import type { IngestProfileRequest } from '@rolecraft/shared';
+import { NextResponse } from 'next/server';
+import { ingestCandidateProfile } from '@/lib/server/profile';
+
+export const dynamic = 'force-dynamic';
+
+export async function POST(req: Request) {
+  try {
+    const body = (await req.json()) as IngestProfileRequest;
+    const result = await ingestCandidateProfile(body);
+    return NextResponse.json(result);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'Unable to ingest profile.';
+    return NextResponse.json({ message }, { status: 400 });
+  }
+}

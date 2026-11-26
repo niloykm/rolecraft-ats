@@ -10,8 +10,57 @@ import type {
   TailorResumeRequest,
 } from '@rolecraft/shared';
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || 'http://localhost:4000';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || '';
+
+const PROFILE_STORAGE_KEY = 'rolecraft.profile';
+const VERSIONS_STORAGE_KEY = 'rolecraft.versions';
+const PENDING_JOB_KEY = 'rolecraft.pending_job';
+
+function readLocalProfile(): CandidateProfile | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as CandidateProfile) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalProfile(profile: CandidateProfile | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!profile) {
+      window.localStorage.removeItem(PROFILE_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readLocalVersions(): TailoredVersion[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(VERSIONS_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as TailoredVersion[]) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalVersions(versions: TailoredVersion[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      VERSIONS_STORAGE_KEY,
+      JSON.stringify(versions.slice(0, 50))
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -46,20 +95,40 @@ export async function fetchHealth(): Promise<HealthResponse> {
 }
 
 export async function fetchProfile(): Promise<CandidateProfile | null> {
-  const data = await requestJson<{ profile: CandidateProfile | null }>('/api/profile');
-  return data.profile;
+  try {
+    const data = await requestJson<{ profile: CandidateProfile | null }>('/api/profile');
+    if (data.profile) {
+      writeLocalProfile(data.profile);
+      return data.profile;
+    }
+  } catch {
+    // fall back to localStorage below
+  }
+  return readLocalProfile();
 }
 
 export async function ingestProfile(
   payload: IngestProfileRequest
 ): Promise<IngestProfileResponse> {
-  return requestJson<IngestProfileResponse>('/api/profile/ingest', {
+  const result = await requestJson<IngestProfileResponse>('/api/profile/ingest', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+  writeLocalProfile(result.profile);
+  return result;
 }
 
 export async function searchJobs(query: JobSearchQuery): Promise<JobSearchResponse> {
+  if (!API_BASE) {
+    return requestJson<JobSearchResponse>('/api/jobs/search', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...query,
+        profile: readLocalProfile(),
+      }),
+    });
+  }
+
   const params = new URLSearchParams();
   if (query.q?.trim()) params.set('q', query.q.trim());
   if (query.stack && query.stack.length > 0) {
@@ -76,27 +145,54 @@ export async function searchJobs(query: JobSearchQuery): Promise<JobSearchRespon
 export async function tailorResume(
   payload: TailorResumeRequest
 ): Promise<TailoredVersion> {
-  return requestJson<TailoredVersion>('/api/resumes/tailor', {
+  const localProfile = readLocalProfile();
+  const body: TailorResumeRequest = {
+    ...payload,
+    profile: payload.profile ?? localProfile ?? undefined,
+  };
+
+  const version = await requestJson<TailoredVersion>('/api/resumes/tailor', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
+
+  const existing = readLocalVersions().filter((v) => v.id !== version.id);
+  writeLocalVersions([version, ...existing]);
+  return version;
 }
 
 export async function fetchSavedVersions(): Promise<TailoredVersion[]> {
-  const data = await requestJson<{ versions: TailoredVersion[] }>(
-    '/api/resumes/versions'
-  );
-  return data.versions;
+  const local = readLocalVersions();
+  try {
+    const data = await requestJson<{ versions: TailoredVersion[] }>(
+      '/api/resumes/versions'
+    );
+    const mergedMap = new Map<string, TailoredVersion>();
+    for (const v of data.versions) mergedMap.set(v.id, v);
+    for (const v of local) {
+      if (!mergedMap.has(v.id)) mergedMap.set(v.id, v);
+    }
+    const merged = Array.from(mergedMap.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    writeLocalVersions(merged);
+    return merged;
+  } catch {
+    return local;
+  }
 }
 
 export async function deleteSavedVersion(id: string): Promise<void> {
-  await requestJson<{ deleted: boolean; id: string }>(
-    `/api/resumes/versions/${encodeURIComponent(id)}`,
-    { method: 'DELETE' }
-  );
+  writeLocalVersions(readLocalVersions().filter((v) => v.id !== id));
+  try {
+    await requestJson<{ deleted: boolean; id: string }>(
+      `/api/resumes/versions/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  } catch {
+    // ignore if serverless cold-started and didn't have this id in /tmp
+  }
 }
-
-const PENDING_JOB_KEY = 'rolecraft.pending_job';
 
 export interface PendingTailorJob {
   jobId?: string;
