@@ -2,5 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "installCommand": "pnpm install --no-frozen-lockfile",
-  "buildCommand": "pnpm --filter @rolecraft/shared build && pnpm --filter @rolecraft/web build"
+  "buildCommand": "pnpm --filter @rolecraft/shared build && pnpm --filter @rolecraft/web build",
+  "git": {
+    "deploymentEnabled": {
+      "main": false
+    }
+  }
 }
